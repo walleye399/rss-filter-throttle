@@ -166,4 +166,29 @@ base_t = timed(0)                 # 待ちなし(処理時間だけ)
 spread_t = timed(2) - base_t      # 待ち時間の合計
 # 同じサイト2件ずつ(計4件)。サイトを交互にすれば待ちは約2秒、同じサイトを続けて処理すると約4秒になる
 assert 1.5 <= spread_t < 3.3, (base_t, spread_t)
+# I) キーワードごとの除外件数を記録する(累計・最後の除外日)。dry-run では記録しない
+RX = "filtaquilla@mesquilla.com#subjectRegex"
+rule_a = [{"name": "R", "enabled": True, "match": "any", "terms": [{"field": RX, "op": "matches", "value": "big1|small2"}],
+           "result": "reject", "label": "興味なし（単語）"},
+          {"name": "S", "enabled": True, "match": "all", "result": "reject", "label": "興味なし（単語）",
+           "terms": [{"field": RX, "op": "matches", "value": "big7|big8"}, {"field": "subject", "op": "contains", "value": "9"}]}, rule[0]]
+(tmp / "data/rules/rules_a.json").write_text(json.dumps(rule_a), encoding="utf-8")
+(tmp / "data/feeds.txt").write_text(f"{base}/big.xml\n{base}/small.xml\n", encoding="utf-8")
+for f_ in (tmp / "data/state/state.json", tmp / "data/stats/keyword_hits.json"):
+    f_.unlink() if f_.exists() else None
+run.stats_hits.clear(); run.stats_dirty = False
+configure(max_deliver_per_run=10000)
+run.DRY = True; go_dry = None
+try: run.main()
+except SystemExit: pass
+run.DRY = False
+assert not (tmp / "data/stats/keyword_hits.json").exists()            # dry-run は記録しない
+sent, seen = go("ok")
+hits = json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))
+assert hits["a"]["big1"][0] == 111 and hits["a"]["small2"][0] == 1 and len(hits["a"]["big1"][1]) == 10, hits   # big1, big10-19, big100-199
+# ANDのルールは、決め手になった語の組み合わせを1件として数える(除外理由と同じ「語 | 語」の形、ルールの表記)
+assert hits["a"]["big7 | 9"][0] == 1 and hits["a"]["big8 | 9"][0] == 1 and "9" not in hits["a"] and "big7" not in hits["a"], hits
+before = json.dumps(hits)
+sent, seen = go("ok")                                                  # 2回目: 新着なし → 件数は増えない
+assert json.dumps(json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))) == before
 print("OK: rss state tests passed")

@@ -64,4 +64,15 @@ annotate.DARK_MODE = "off"
 o = email.message_from_bytes(annotate_raw(MIMEText(src, "html", "utf-8").as_bytes()))
 assert "<style>" not in o.get_payload(decode=True).decode()
 annotate.DARK_MODE = "auto"
+# ---- 除外の決め手になったキーワード(件数の記録用) ----
+from filterlib import hit_fragment
+d = ev(subject="新作 rtx 5090 登場")
+assert d["kws"] == [("a", "RTX 50")], d["kws"]                       # 件名の表記ではなく、ルール上のキーワード
+assert ev(subject="親子で学ぶ防災")["kws"] == [("a", "親子"), ("a", "防災")] and ev(subject="親子で学ぶ防災")["match"] == "all"
+assert ev(subject="x", content_base="http://example-matome.blog.jp/1")["kws"] == [("a", "example-matome.blog")]
+assert ev(subject="新サービスの提供開始について")["kws"] == [("a", "について")]
+t = {"field": "filtaquilla@mesquilla.com#subjectRegex", "op": "matches", "value": "ab|abc|zz"}
+assert hit_fragment(t, Msg(subject="xabc"), False) == "ab"            # 同じ位置なら、先に書かれた語(正規表現と同じ)
+assert hit_fragment(t, Msg(subject="zz abc"), False) == "zz"          # 一番左で一致する語
+assert ev(subject="今日の天気は晴れ")["kws"] == []
 print("OK: all tests passed")
