@@ -65,7 +65,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          [ "$DRYRUN" != "true" ] && git add state/state.json 2>/dev/null
+          if [ "$DRYRUN" != "true" ]; then
+            git add state/state.json 2>/dev/null || true
+            git add stats/keyword_hits.json 2>/dev/null || true   # 初回は未作成のことがある
+          fi
           # 状態が変わった時(または dry-run の時)だけログもコミットして、コミット数を抑える
           if [ "$DRYRUN" = "true" ] || ! git diff --cached --quiet; then git add logs/last_run.md 2>/dev/null; fi
           if ! git diff --cached --quiet; then
