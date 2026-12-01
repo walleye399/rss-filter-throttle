@@ -188,6 +188,16 @@ hits = json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf
 assert hits["a"]["big1"][0] == 111 and hits["a"]["small2"][0] == 1 and len(hits["a"]["big1"][1]) == 10, hits   # big1, big10-19, big100-199
 # ANDのルールは、決め手になった語の組み合わせを1件として数える(除外理由と同じ「語 | 語」の形、ルールの表記)
 assert hits["a"]["big7 | 9"][0] == 1 and hits["a"]["big8 | 9"][0] == 1 and "9" not in hits["a"] and "big7" not in hits["a"], hits
+# 除外された件名の保管: 初期値50件・新しい順。キーワードごとの設定が優先され、0なら保管しない
+smp = json.loads((tmp / "data/stats/keyword_samples.json").read_text(encoding="utf-8"))
+assert len(smp["a"]["big1"]) == 50 and smp["a"]["big1"][0] == "big1" and smp["a"]["small2"] == ["small2"], smp["a"]["small2"]
+assert smp["a"]["big7 | 9"] == ["big79"] or smp["a"]["big7 | 9"] == ["big79"], smp["a"].get("big7 | 9")
+(tmp / "data/stats/keyword_limits.json").write_text(json.dumps({"default": 20, "keys": {"a": {"big1": 5, "small2": 0}}}), encoding="utf-8")
+go("ok")                                                             # 設定を減らす → 次の実行で古い件名が切り捨てられる
+smp = json.loads((tmp / "data/stats/keyword_samples.json").read_text(encoding="utf-8"))
+assert len(smp["a"]["big1"]) == 5 and "small2" not in smp["a"], smp["a"].keys()   # 個別設定(5件・0件)が全体の初期値(20)より優先
+assert json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))["a"]["small2"][0] == 1   # 件数は残る
+(tmp / "data/stats/keyword_limits.json").unlink()
 before = json.dumps(hits)
 sent, seen = go("ok")                                                  # 2回目: 新着なし → 件数は増えない
 assert json.dumps(json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))) == before
