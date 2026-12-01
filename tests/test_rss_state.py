@@ -190,14 +190,27 @@ assert hits["a"]["big1"][0] == 111 and hits["a"]["small2"][0] == 1 and len(hits[
 assert hits["a"]["big7 | 9"][0] == 1 and hits["a"]["big8 | 9"][0] == 1 and "9" not in hits["a"] and "big7" not in hits["a"], hits
 # 除外された件名の保管: 初期値50件・新しい順。キーワードごとの設定が優先され、0なら保管しない
 smp = json.loads((tmp / "data/stats/keyword_samples.json").read_text(encoding="utf-8"))
-assert len(smp["a"]["big1"]) == 50 and smp["a"]["big1"][0] == "big1" and smp["a"]["small2"] == ["small2"], smp["a"]["small2"]
-assert smp["a"]["big7 | 9"] == ["big79"] or smp["a"]["big7 | 9"] == ["big79"], smp["a"].get("big7 | 9")
+subj = lambda tag, kw: [e[1] for e in smp[tag][kw]]
+assert len(smp["a"]["big1"]) == 50 and subj("a", "big1")[0] == "big1" and subj("a", "small2") == ["small2"], smp["a"]["small2"]
+assert subj("a", "big7 | 9") == ["big79"] and len(smp["a"]["small2"][0][0]) == 19                 # [日時, 件名]
 (tmp / "data/stats/keyword_limits.json").write_text(json.dumps({"default": 20, "keys": {"a": {"big1": 5, "small2": 0}}}), encoding="utf-8")
 go("ok")                                                             # 設定を減らす → 次の実行で古い件名が切り捨てられる
 smp = json.loads((tmp / "data/stats/keyword_samples.json").read_text(encoding="utf-8"))
 assert len(smp["a"]["big1"]) == 5 and "small2" not in smp["a"], smp["a"].keys()   # 個別設定(5件・0件)が全体の初期値(20)より優先
 assert json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))["a"]["small2"][0] == 1   # 件数は残る
 (tmp / "data/stats/keyword_limits.json").unlink()
+# UIからの削除の依頼(keyword_deletions.json): 全件・1件。依頼より後に記録された件名は残る。件数は変わらない
+(tmp / "data/stats/keyword_deletions.json").write_text(json.dumps({"a": {"big1": {"all": "9999-12-31 00:00:00"},
+    "big7 | 9": {"s": {"big79": "9999-12-31 00:00:00"}}}}), encoding="utf-8")
+go("ok")
+smp = json.loads((tmp / "data/stats/keyword_samples.json").read_text(encoding="utf-8"))
+assert "big1" not in smp["a"] and "big7 | 9" not in smp["a"], list(smp["a"])
+(tmp / "data/stats/keyword_deletions.json").write_text(json.dumps({"a": {"big8 | 9": {"s": {"big89": "2000-01-01 00:00:00"}}}}), encoding="utf-8")
+go("ok")
+assert "big8 | 9" in json.loads((tmp / "data/stats/keyword_samples.json").read_text(encoding="utf-8"))["a"]   # 依頼より新しい件名は残る
+(tmp / "data/stats/keyword_deletions.json").unlink()
+hits = json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))
+assert hits["a"]["big1"][0] == 111, hits["a"]["big1"]
 before = json.dumps(hits)
 sent, seen = go("ok")                                                  # 2回目: 新着なし → 件数は増えない
 assert json.dumps(json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))) == before
