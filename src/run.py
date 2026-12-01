@@ -139,12 +139,19 @@ def write_log():
     (DATA / "logs" / "last_run.md").write_text("\n".join(detail) + "\n", encoding="utf-8")
 
 
-STATS_PATH = DATA / "stats" / "keyword_hits.json"
-stats_hits, stats_dirty = {}, False   # {"a": {"キーワード": [累計件数, "最後に除外した日"]}}
+STATS_PATH = DATA / "stats" / "keyword_hits.json"        # {"a": {"キーワード": [累計件数, "最後に除外した日"]}}
+SAMPLES_PATH = DATA / "stats" / "keyword_samples.json"   # {"a": {"キーワード": ["除外された件名(新しい順)", ...]}}
+LIMITS_PATH = DATA / "stats" / "keyword_limits.json"     # {"default": 50, "keys": {"a": {"キーワード": 保管件数}}} ← ルール編集UIが書く
+stats_hits, stats_samples, limits, stats_dirty = {}, {}, {"default": 50, "keys": {}}, False
 
 
-def record_hits(r):
-    """除外が成功したとき、決め手になったキーワードを数える(dry-run・基準化では呼ばない)。"""
+def limit_for(tag, kw):
+    """キーワードごとの設定が、全体の初期値より優先される。"""
+    return limits.get("keys", {}).get(tag, {}).get(kw, limits.get("default", 50))
+
+
+def record_hits(r, subject=""):
+    """除外が成功したとき、決め手になったキーワードを数え、件名を保管する(dry-run・基準化では呼ばない)。"""
     global stats_dirty
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%Y-%m-%d")
     kws = r.get("kws", [])
@@ -157,30 +164,54 @@ def record_hits(r):
         e = stats_hits.setdefault(tag, {}).setdefault(kw, [0, ""])
         e[0] += 1
         e[1] = today
+        lim = limit_for(tag, kw)
+        if lim > 0 and subject:
+            lst = stats_samples.setdefault(tag, {}).setdefault(kw, [])
+            lst.insert(0, subject[:200])
+            del lst[lim:]
         stats_dirty = True
 
 
+def _read(path, default):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+
+
 def load_stats():
-    global stats_hits
-    if STATS_PATH.exists():
-        stats_hits = json.loads(STATS_PATH.read_text(encoding="utf-8"))
+    """記録を読み込み、保管件数の設定に合わせて、あふれた件名を切り捨てる(設定を減らした場合も、ここで反映)。"""
+    global stats_hits, stats_samples, limits, stats_dirty
+    stats_hits, stats_samples = _read(STATS_PATH, {}), _read(SAMPLES_PATH, {})
+    limits = _read(LIMITS_PATH, {"default": 50, "keys": {}})
+    for tag in list(stats_samples):
+        for kw in list(stats_samples[tag]):
+            lim, lst = limit_for(tag, kw), stats_samples[tag][kw]
+            if lim <= 0:
+                del stats_samples[tag][kw]
+                stats_dirty = True
+            elif len(lst) > lim:
+                del lst[lim:]
+                stats_dirty = True
+
+
+def _dump(path, data):
+    """1キーワード1行で保存(差分が見やすい)。"""
+    path.parent.mkdir(exist_ok=True)
+    tags, out = sorted(data), ["{"]
+    for ti, tag in enumerate(tags):
+        out.append(f"{json.dumps(tag)}:{{")
+        items = sorted(data[tag].items())
+        for ii, (kw, v) in enumerate(items):
+            out.append(json.dumps(kw, ensure_ascii=False) + ":" + json.dumps(v, ensure_ascii=False) + ("," if ii < len(items) - 1 else ""))
+        out.append("}" + ("," if ti < len(tags) - 1 else ""))
+    out.append("}")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
 def save_stats():
-    """1キーワード1行で保存(差分が見やすい)。"""
     global stats_dirty
     if DRY or not stats_dirty:
         return
-    STATS_PATH.parent.mkdir(exist_ok=True)
-    tags, out = sorted(stats_hits), ["{"]
-    for ti, tag in enumerate(tags):
-        out.append(f"{json.dumps(tag)}:{{")
-        items = sorted(stats_hits[tag].items())
-        for ii, (kw, v) in enumerate(items):
-            out.append(json.dumps(kw, ensure_ascii=False) + ":" + json.dumps(v) + ("," if ii < len(items) - 1 else ""))
-        out.append("}" + ("," if ti < len(tags) - 1 else ""))
-    out.append("}")
-    STATS_PATH.write_text("\n".join(out) + "\n", encoding="utf-8")
+    _dump(STATS_PATH, stats_hits)
+    _dump(SAMPLES_PATH, stats_samples)
     stats_dirty = False
 
 
@@ -469,7 +500,7 @@ def run_rss(cfg, S, state):
                         S.append(r["folder"], r"(\Seen)", None, m.as_bytes())
                     stats["reject"] += 1
                     if not DRY and not BASELINE:
-                        record_hits(r)
+                        record_hits(r, title)
                     log(f"- 🚫 [{ftitle}] {title} → {r['folder']} ← {r['reason']} (フィルタ{r['tag']})")
                 done.add(eid)
                 delivered += 1
@@ -599,7 +630,7 @@ def run_mail(cfg, S):
                     typ, _ = im.append(mb.q(r["folder"]), r"(\Seen)", None, new_raw)
                     if typ != "OK":
                         raise RuntimeError("APPEND失敗")
-                    record_hits(r)
+                    record_hits(r, subj)
                     im.uid("STORE", uid, "+FLAGS.SILENT", r"(\Deleted)")
                     changed = True
         except CONN_ERRORS as ex_:
