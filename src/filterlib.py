@@ -150,19 +150,40 @@ def hit_keyword(term, matched=None) -> str:
     return kw if len(kw) <= 40 else kw[:39] + "…"
 
 
+def hit_fragment(term, msg: Msg, icase=False, matched=None):
+    """除外の決め手になった、ルール上のキーワード(「|」区切りの1語)。正規表現と同じく、
+    一番左で一致する語(同位置なら先に書かれた語)を選ぶ。数えない条件(〜を含まない等)は None。"""
+    f, op, v = term["field"], term["op"], term["value"]
+    if f in REGEX_FIELDS:
+        if op != "matches":
+            return None
+        text = msg.subject if REGEX_FIELDS[f] == "subject" else msg.body
+        best = None
+        for alt in v.split("|"):
+            try:
+                m = re.search(alt, text, re.I if icase else 0)
+            except re.error:
+                continue
+            if m and alt and (best is None or m.start() < best[0]):
+                best = (m.start(), alt)
+        return best[1] if best else (matched or v[:40])
+    return None if op in ("doesn't contain", "isn't") else v
+
+
 def evaluate_detail(rules, msg: Msg, icase=False):
     """1つのルール集合を上から評価。-> dict(result, rule, label, hits[説明文])"""
     for r in rules:
         if not r["enabled"]:
             continue
         if r["match"] == "always":
-            return {"result": r["result"], "rule": r["name"], "label": r["label"], "hits": []}
-        hits = []
+            return {"result": r["result"], "rule": r["name"], "label": r["label"], "hits": [], "match": "always"}
+        hits, kws = [], []
         if r["match"] == "any":
             for t in r["terms"]:
                 ok, mt = _term_hit(t, msg, icase)
                 if ok:
                     hits = [hit_keyword(t, mt)]
+                    kws = [hit_fragment(t, msg, icase, mt)]
                     break
             matched = bool(hits)
         else:  # all
@@ -173,8 +194,10 @@ def evaluate_detail(rules, msg: Msg, icase=False):
                     matched = False
                     break
                 hits.append(hit_keyword(t, mt))
+                kws.append(hit_fragment(t, msg, icase, mt))
         if matched:
-            return {"result": r["result"], "rule": r["name"], "label": r["label"], "hits": hits}
+            return {"result": r["result"], "rule": r["name"], "label": r["label"], "hits": hits,
+                    "kws": [k for k in kws if k], "match": r["match"]}
     return {"result": "keep", "rule": None, "label": None, "hits": []}
 
 
@@ -192,7 +215,8 @@ def evaluate_chain(rulesets, msg: Msg, icase=False):
         d = evaluate_detail(rs["rules"], msg, icase)
         if d["result"] == "reject":
             d["tag"] = rs["tag"]
+            d["kws"] = [(rs["tag"], k) for k in d.get("kws", [])]
             d["folder"] = rs.get("by_label", {}).get(d["label"], rs["default_reject"])
             d["reason"] = " ".join((f"{d['rule']}：" + " | ".join(d["hits"])).split())
             return d
-    return {"result": "keep", "folder": None, "reason": "", "tag": None, "rule": None, "hits": []}
+    return {"result": "keep", "folder": None, "reason": "", "tag": None, "rule": None, "hits": [], "kws": []}

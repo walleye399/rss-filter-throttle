@@ -139,11 +139,57 @@ def write_log():
     (DATA / "logs" / "last_run.md").write_text("\n".join(detail) + "\n", encoding="utf-8")
 
 
+STATS_PATH = DATA / "stats" / "keyword_hits.json"
+stats_hits, stats_dirty = {}, False   # {"a": {"キーワード": [累計件数, "最後に除外した日"]}}
+
+
+def record_hits(r):
+    """除外が成功したとき、決め手になったキーワードを数える(dry-run・基準化では呼ばない)。"""
+    global stats_dirty
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%Y-%m-%d")
+    kws = r.get("kws", [])
+    if r.get("match") == "all" and len(kws) >= 2:
+        # ANDのルール: 除外理由と同じ形で、決め手になった語の組み合わせを1件として数える(「親子 | 防災」)
+        keys = [(kws[0][0], " | ".join(k for _, k in kws))]
+    else:
+        keys = kws
+    for tag, kw in keys:
+        e = stats_hits.setdefault(tag, {}).setdefault(kw, [0, ""])
+        e[0] += 1
+        e[1] = today
+        stats_dirty = True
+
+
+def load_stats():
+    global stats_hits
+    if STATS_PATH.exists():
+        stats_hits = json.loads(STATS_PATH.read_text(encoding="utf-8"))
+
+
+def save_stats():
+    """1キーワード1行で保存(差分が見やすい)。"""
+    global stats_dirty
+    if DRY or not stats_dirty:
+        return
+    STATS_PATH.parent.mkdir(exist_ok=True)
+    tags, out = sorted(stats_hits), ["{"]
+    for ti, tag in enumerate(tags):
+        out.append(f"{json.dumps(tag)}:{{")
+        items = sorted(stats_hits[tag].items())
+        for ii, (kw, v) in enumerate(items):
+            out.append(json.dumps(kw, ensure_ascii=False) + ":" + json.dumps(v) + ("," if ii < len(items) - 1 else ""))
+        out.append("}" + ("," if ti < len(tags) - 1 else ""))
+    out.append("}")
+    STATS_PATH.write_text("\n".join(out) + "\n", encoding="utf-8")
+    stats_dirty = False
+
+
 def load_state():
     return json.loads(STATE_PATH.read_text(encoding="utf-8")) if STATE_PATH.exists() else {}
 
 
 def save_state(state):
+    save_stats()
     if DRY:
         return
     STATE_PATH.parent.mkdir(exist_ok=True)
@@ -422,6 +468,8 @@ def run_rss(cfg, S, state):
                         # 日付は付けない = 追加した時刻が保管期限の起点になる
                         S.append(r["folder"], r"(\Seen)", None, m.as_bytes())
                     stats["reject"] += 1
+                    if not DRY and not BASELINE:
+                        record_hits(r)
                     log(f"- 🚫 [{ftitle}] {title} → {r['folder']} ← {r['reason']} (フィルタ{r['tag']})")
                 done.add(eid)
                 delivered += 1
@@ -551,6 +599,7 @@ def run_mail(cfg, S):
                     typ, _ = im.append(mb.q(r["folder"]), r"(\Seen)", None, new_raw)
                     if typ != "OK":
                         raise RuntimeError("APPEND失敗")
+                    record_hits(r)
                     im.uid("STORE", uid, "+FLAGS.SILENT", r"(\Deleted)")
                     changed = True
         except CONN_ERRORS as ex_:
@@ -605,6 +654,7 @@ def run_purge(cfg, S):
 # ---------------------------------------------------------------- main
 def main():
     cfg = json.loads((DATA / os.environ.get("CONFIG", "config.json")).read_text(encoding="utf-8"))
+    load_stats()
     annotate.DARK_MODE = cfg.get("dark_mode", "auto")  # auto / always / off
     state = load_state()
     pub(f"# 実行ログ {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M} UTC" + (" (DRY RUN)" if DRY else ""))
@@ -629,6 +679,7 @@ def main():
             fail(name, e)
         write_log()
     save_state(state)
+    save_stats()
     S.close()
     faulthandler.cancel_dump_traceback_later()
     sp = os.environ.get("GITHUB_STEP_SUMMARY")
