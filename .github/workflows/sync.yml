@@ -68,6 +68,7 @@ jobs:
           if [ "$DRYRUN" != "true" ]; then
             git add state/state.json 2>/dev/null || true
             git add stats/keyword_hits.json 2>/dev/null || true   # 初回は未作成のことがある
+            git add stats/keyword_samples.json 2>/dev/null || true
           fi
           # 状態が変わった時(または dry-run の時)だけログもコミットして、コミット数を抑える
           if [ "$DRYRUN" = "true" ] || ! git diff --cached --quiet; then git add logs/last_run.md 2>/dev/null; fi
