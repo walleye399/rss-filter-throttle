@@ -140,7 +140,8 @@ def write_log():
 
 
 STATS_PATH = DATA / "stats" / "keyword_hits.json"        # {"a": {"キーワード": [累計件数, "最後に除外した日"]}}
-SAMPLES_PATH = DATA / "stats" / "keyword_samples.json"   # {"a": {"キーワード": ["除外された件名(新しい順)", ...]}}
+SAMPLES_PATH = DATA / "stats" / "keyword_samples.json"   # {"a": {"キーワード": [["日時", "除外された件名"], ...(新しい順)]}}
+DELETIONS_PATH = DATA / "stats" / "keyword_deletions.json"  # {"a": {"キーワード": {"all": "日時", "s": {"件名": "日時"}}}} ← ルール編集UIが書く(削除の依頼)
 LIMITS_PATH = DATA / "stats" / "keyword_limits.json"     # {"default": 50, "keys": {"a": {"キーワード": 保管件数}}} ← ルール編集UIが書く
 stats_hits, stats_samples, limits, stats_dirty = {}, {}, {"default": 50, "keys": {}}, False
 
@@ -167,7 +168,7 @@ def record_hits(r, subject=""):
         lim = limit_for(tag, kw)
         if lim > 0 and subject:
             lst = stats_samples.setdefault(tag, {}).setdefault(kw, [])
-            lst.insert(0, subject[:200])
+            lst.insert(0, [dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S"), subject[:200]])
             del lst[lim:]
         stats_dirty = True
 
@@ -177,18 +178,26 @@ def _read(path, default):
 
 
 def load_stats():
-    """記録を読み込み、保管件数の設定に合わせて、あふれた件名を切り捨てる(設定を減らした場合も、ここで反映)。"""
+    """記録を読み込み、(1)UIからの削除の依頼、(2)保管件数の設定(減らした場合も)を、保管済みの件名に反映する。"""
     global stats_hits, stats_samples, limits, stats_dirty
     stats_hits, stats_samples = _read(STATS_PATH, {}), _read(SAMPLES_PATH, {})
     limits = _read(LIMITS_PATH, {"default": 50, "keys": {}})
+    dels = _read(DELETIONS_PATH, {})
     for tag in list(stats_samples):
         for kw in list(stats_samples[tag]):
-            lim, lst = limit_for(tag, kw), stats_samples[tag][kw]
-            if lim <= 0:
+            orig = stats_samples[tag][kw]
+            lst = [e if isinstance(e, list) else ["", e] for e in orig]   # 旧形式(件名だけ)も受け付ける
+            d = dels.get(tag, {}).get(kw, {})
+            at, one = d.get("all", ""), d.get("s", {})
+            # 削除の依頼より後に記録された件名は残す(日時で比較)
+            lst = [e for e in lst if not ((at and e[0] <= at) or (e[1] in one and e[0] <= one[e[1]]))]
+            lim = limit_for(tag, kw)
+            del lst[max(lim, 0):]
+            if lst:
+                stats_samples[tag][kw] = lst
+            else:
                 del stats_samples[tag][kw]
-                stats_dirty = True
-            elif len(lst) > lim:
-                del lst[lim:]
+            if lst != orig:
                 stats_dirty = True
 
 
