@@ -75,4 +75,11 @@ t = {"field": "filtaquilla@mesquilla.com#subjectRegex", "op": "matches", "value"
 assert hit_fragment(t, Msg(subject="xabc"), False) == "ab"            # 同じ位置なら、先に書かれた語(正規表現と同じ)
 assert hit_fragment(t, Msg(subject="zz abc"), False) == "zz"          # 一番左で一致する語
 assert ev(subject="今日の天気は晴れ")["kws"] == []
+# ---- リンク帯のリンク先から除外するサイト(blogtrottr など) ----
+BT = H('<a href="https://blogtrottr.com/ad?x=1">広告</a><a href="https://www.blogtrottr.com/r/2">続き</a><a href="https://news.example/a/1">記事</a><a href="https://other.example/b">他</a>')
+assert pick_link(BT) == "https://news.example/a/1"                    # blogtrottr(サブドメイン含む)を飛ばして、次のリンク
+annotate.SKIP_HOSTS = []
+assert pick_link(BT) == "https://blogtrottr.com/ad?x=1"                 # 設定が空なら、従来どおり最初のリンク
+annotate.SKIP_HOSTS = ["blogtrottr.com"]
+assert pick_link(H('<a href="https://notblogtrottr.com/x">別サイト</a>')) == "https://notblogtrottr.com/x"   # 名前が似ているだけのサイトは対象外
 print("OK: all tests passed")
