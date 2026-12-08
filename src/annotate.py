@@ -9,6 +9,7 @@ import email.header
 import html
 import re
 from html.parser import HTMLParser
+from urllib.parse import urlparse
 
 LINK_STYLE = ("display:inline-block;background:#2b3a55;color:#ffffff;text-decoration:none;"
               "font-size:1.3em;font-size:calc(1em + 3pt);padding:4px 10px;border-radius:4px")
@@ -20,6 +21,7 @@ BROWSER_RE = re.compile(r"ブラウザ|ウェブ版|web版|webで|view\s+(this\s
 SKIP_RE = re.compile(r"配信停止|配信解除|購読解除|解除|unsubscribe|opt[- ]?out|email\s*preferences|メール配信設定", re.I)
 
 
+SKIP_HOSTS = ["blogtrottr.com"]  # リンク帯のリンク先にしないサイト(広告など)。サブドメインも対象。config.json の mail.skip_link_hosts で変更
 DARK_MODE = "auto"  # auto: ダークモードの時だけ暗くする / always: 常に暗くする / off: 何もしない
 
 _DARK_RULES = (
@@ -96,7 +98,12 @@ def pick_link(html_text: str):
         p.feed(html_text)
     except Exception:
         pass
-    cands = [(h, t) for h, t in p.links if re.match(r"https?://", h, re.I) and not SKIP_RE.search(t + " " + h)]
+    def skipped(href):
+        host = (urlparse(href).hostname or "").lower()
+        return any(host == d or host.endswith("." + d) for d in SKIP_HOSTS)
+
+    cands = [(h, t) for h, t in p.links
+             if re.match(r"https?://", h, re.I) and not SKIP_RE.search(t + " " + h) and not skipped(h)]
     for h, t in cands:
         if BROWSER_RE.search(t):
             return h

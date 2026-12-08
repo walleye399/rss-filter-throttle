@@ -696,6 +696,7 @@ def main():
     cfg = json.loads((DATA / os.environ.get("CONFIG", "config.json")).read_text(encoding="utf-8"))
     load_stats()
     annotate.DARK_MODE = cfg.get("dark_mode", "auto")  # auto / always / off
+    annotate.SKIP_HOSTS = (cfg.get("mail") or {}).get("skip_link_hosts", ["blogtrottr.com"])
     state = load_state()
     pub(f"# 実行ログ {dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M} UTC" + (" (DRY RUN)" if DRY else ""))
     failed = False
