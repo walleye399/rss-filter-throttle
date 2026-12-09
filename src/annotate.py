@@ -91,6 +91,51 @@ class _Anchors(HTMLParser):
             self._href = None
 
 
+class _Texts(HTMLParser):
+    """本文のテキストを、タグごとのまとまり(見出し・リンク文字・段落など)に分けて集める。"""
+
+    def __init__(self):
+        super().__init__()
+        self.nodes, self._skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        t = re.sub(r"[ \t\r\n]+", " ", data).strip()   # 全角スペースは残す
+        if t and not self._skip:
+            self.nodes.append(t)
+
+
+def display_title(raw: bytes, subject: str) -> str:
+    """帯に表示する件名。件名が「...」「…」で途中までしかないとき(例: Blogtrottr)は、本文中の完全なタイトルで補う。
+    切れた件名の末尾の一部で始まる本文テキストを探し、その手前までを残して、本文のテキストにつなぐ。"""
+    m = re.search(r"(?:\.{3}|…)\s*$", subject or "")
+    if not m:
+        return subject
+    t = subject[:m.start()].rstrip()
+    p, msg = _Texts(), email.message_from_bytes(raw)
+    for part in msg.walk():
+        if part.get_content_type() == "text/html" and part.get_content_disposition() != "attachment":
+            try:
+                p.feed(_decode(part))
+            except Exception:
+                pass
+    for i in range(len(t)):                       # 長い接頭辞から順に試す
+        s = t[i:]
+        if i > 0 and len(s) < 8:                  # 短すぎる一致は偶然の可能性が高い
+            break
+        for n in p.nodes:
+            if len(s) < len(n) <= 300 and n.startswith(s):
+                return t[:i] + n
+    return subject
+
+
 def pick_link(html_text: str):
     """「ブラウザで見る」系のリンク → 無ければ、配信停止などを除いた最初のリンク。"""
     p = _Anchors()

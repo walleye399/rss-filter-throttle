@@ -35,7 +35,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import imaputil  # noqa: E402
 import annotate  # noqa: E402
-from annotate import LINK_STYLE, REASON_STYLE, annotate_raw, banner, dark_head, find_link, has_html  # noqa: E402
+from annotate import LINK_STYLE, REASON_STYLE, annotate_raw, banner, dark_head, display_title, find_link, has_html  # noqa: E402
 from filterlib import Msg, evaluate_chain  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent          # プログラム(公開リポジトリ)
@@ -609,15 +609,16 @@ def run_mail(cfg, S):
 
         r = evaluate_chain(rulesets, Msg(subject=subj, from_=frm, body=body_fn), icase)
         url = find_link(raw)  # 本文中の「ブラウザで見る」系リンク(無ければ最初のリンク)
+        ttl = display_title(raw, subj) if url else subj   # 件名が「...」で切れていれば、本文の完全なタイトルで補う
         try:
             if r["result"] == "keep":
                 stats["keep"] += 1
-                log(f"- ✅ {frm} / {subj}" + (f"\n  🔗 {url}" if url else ""))
+                log(f"- ✅ {frm} / {subj}" + (f"\n  🔗 {url}" if url else "") + (f"\n  ✎ 帯の文字: {ttl}" if ttl != subj else ""))
                 if not DRY:
                     if url or (annotate.DARK_MODE != "off" and has_html(raw)):
                         # 青い帯のリンク・暗い背景のCSSを入れて入れ直す(未読などのフラグ・受信日時は引き継ぐ)
                         typ, _ = im.append(mb.q(keep_folder), flag_str, idate,
-                                           annotate_raw(raw, subject=subj, url=url))
+                                           annotate_raw(raw, subject=ttl, url=url))
                         if typ != "OK":
                             raise RuntimeError("APPEND失敗")
                     else:
@@ -631,7 +632,7 @@ def run_mail(cfg, S):
                 log(f"- 🚫 {frm} / {subj} → {r['folder']} ← {r['reason']} (フィルタ{r['tag']})")
                 if not DRY:
                     try:
-                        new_raw = annotate_raw(raw, r["reason"], subj, url)
+                        new_raw = annotate_raw(raw, r["reason"], ttl, url)
                     except Exception as ex_:  # 埋め込み失敗時はヘッダー追記だけで保存
                         log(f"  (本文への理由埋め込みに失敗: {ex_!r})")
                         hdr = "X-Exclusion-Reason: " + str(email.header.Header(r["reason"], "utf-8")) + "\r\n"
