@@ -82,4 +82,17 @@ annotate.SKIP_HOSTS = []
 assert pick_link(BT) == "https://blogtrottr.com/ad?x=1"                 # 設定が空なら、従来どおり最初のリンク
 annotate.SKIP_HOSTS = ["blogtrottr.com"]
 assert pick_link(H('<a href="https://notblogtrottr.com/x">別サイト</a>')) == "https://notblogtrottr.com/x"   # 名前が似ているだけのサイトは対象外
+# ---- 件名が「...」で切れているとき、本文の完全なタイトルで補う ----
+from annotate import display_title
+full = "住宅ローン審査で投資用ワンルームの売却が必要になったお客さまへ　住宅営業・ローン担当者向け案内ページを公開"
+pre = "ぷれりり・プレスリリース - 新着プレスリリース: "
+def mail_with(body):
+    m = MIMEText(H(body), "html", "utf-8"); m["Subject"] = "x"; return m.as_bytes()
+raw_t = mail_with(f'<div>広告</div><h2><a href="https://news.example/1">{full}</a></h2><p>{full[:20]}の概要…</p>')
+assert display_title(raw_t, pre + "住宅ローン審査で投資用ワンルームの売却が必要...") == pre + full      # "..." で切れている
+assert display_title(raw_t, pre + "住宅ローン審査で投資用ワンルームの売却が必要…") == pre + full         # "…" でも
+assert display_title(raw_t, pre + "完全な件名") == pre + "完全な件名"                                   # 切れていなければそのまま
+assert display_title(raw_t, pre + "本文にないタイトルの先頭...") == pre + "本文にないタイトルの先頭..."      # 見つからなければそのまま
+assert display_title(raw_t, "住宅ローン審査で投資用...") == full                                        # 件名の先頭からでも補える
+assert "　" in display_title(raw_t, pre + "住宅ローン審査で投資用ワンルームの売却が必要...")             # 全角スペースは保つ
 print("OK: all tests passed")
