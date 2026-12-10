@@ -87,7 +87,7 @@ class _Anchors(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "a" and self._href is not None:
-            self.links.append((self._href.strip(), "".join(self._text).strip()))
+            self.links.append((self._href.strip(), re.sub(r"[ \t\r\n]+", " ", "".join(self._text)).strip()))
             self._href = None
 
 
@@ -112,7 +112,18 @@ class _Texts(HTMLParser):
             self.nodes.append(t)
 
 
-def display_title(raw: bytes, subject: str) -> str:
+def anchor_text(html_text: str, url: str) -> str:
+    """指定したURLへのリンクの文字(同じURLのリンクが複数あれば、一番長いもの)。"""
+    p = _Anchors()
+    try:
+        p.feed(html_text)
+    except Exception:
+        pass
+    texts = [t for h, t in p.links if h == url and t]
+    return max(texts, key=len) if texts else ""
+
+
+def display_title(raw: bytes, subject: str, url=None) -> str:
     """帯に表示する件名。件名が「...」「…」で途中までしかないとき(例: Blogtrottr)は、本文中の完全なタイトルで補う。
     切れた件名の末尾の一部で始まる本文テキストを探し、その手前までを残して、本文のテキストにつなぐ。"""
     m = re.search(r"(?:\.{3}|…)\s*$", subject or "")
@@ -133,6 +144,14 @@ def display_title(raw: bytes, subject: str) -> str:
         for n in p.nodes:
             if len(s) < len(n) <= 300 and n.startswith(s):
                 return t[:i] + n
+    # 件名が「サイト名: ...」のようにタイトル部分が空で切れているとき(例: 「…新着プレスリリース:...」)は、
+    # 帯のリンク先の記事タイトル(そのリンクの文字)を、件名の後ろにつなぐ
+    if url and re.search(r"[:：]$", t):
+        for part in msg.walk():
+            if part.get_content_type() == "text/html" and part.get_content_disposition() != "attachment":
+                a = anchor_text(_decode(part), url)
+                if 4 <= len(a) <= 300:
+                    return t + " " + a
     return subject
 
 

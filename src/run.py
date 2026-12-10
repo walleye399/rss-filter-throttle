@@ -609,7 +609,7 @@ def run_mail(cfg, S):
 
         r = evaluate_chain(rulesets, Msg(subject=subj, from_=frm, body=body_fn), icase)
         url = find_link(raw)  # 本文中の「ブラウザで見る」系リンク(無ければ最初のリンク)
-        ttl = display_title(raw, subj) if url else subj   # 件名が「...」で切れていれば、本文の完全なタイトルで補う
+        ttl = display_title(raw, subj, url) if url else subj   # 件名が「...」で切れていれば、本文の完全なタイトルで補う
         try:
             if r["result"] == "keep":
                 stats["keep"] += 1
