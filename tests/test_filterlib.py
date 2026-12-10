@@ -95,4 +95,11 @@ assert display_title(raw_t, pre + "完全な件名") == pre + "完全な件名" 
 assert display_title(raw_t, pre + "本文にないタイトルの先頭...") == pre + "本文にないタイトルの先頭..."      # 見つからなければそのまま
 assert display_title(raw_t, "住宅ローン審査で投資用...") == full                                        # 件名の先頭からでも補える
 assert "　" in display_title(raw_t, pre + "住宅ローン審査で投資用ワンルームの売却が必要...")             # 全角スペースは保つ
+# 件名が「サイト名: ...」でタイトル部分が空のとき(Blogtrottr)は、帯のリンク先の記事タイトルをつなぐ
+ttl = "オンライン診療プラットフォーム「Mend」、ED診療で「必要なときに飲むタイプ」を追加。提携医療機関の医師によるシルデナフィル50mgの処方に対応"
+raw_b = mail_with(f'<h2>ぷれりり・プレスリリース - 新着プレスリリース</h2><a href="https://blogtrottr.com/ad"><img src="x"></a>'
+                  f'<a href="https://news.example/9"><img src="y"></a><h3><a href="https://news.example/9">\n <span>{ttl[:30]}</span>{ttl[30:]}\n</a></h3>')
+assert display_title(raw_b, "ぷれりり・プレスリリース - 新着プレスリリース:...", "https://news.example/9") == "ぷれりり・プレスリリース - 新着プレスリリース: " + ttl
+assert display_title(raw_b, "ぷれりり・プレスリリース - 新着プレスリリース:...") == "ぷれりり・プレスリリース - 新着プレスリリース:..."   # リンク先が分からなければそのまま
+assert display_title(raw_b, "完全な件名です", "https://news.example/9") == "完全な件名です"
 print("OK: all tests passed")
