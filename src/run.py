@@ -607,13 +607,14 @@ def run_mail(cfg, S):
                     texts.append(strip_html(s) if ct == "text/html" else s)
             return "\n".join(texts)
 
-        r = evaluate_chain(rulesets, Msg(subject=subj, from_=frm, body=body_fn), icase)
         url = find_link(raw)  # 本文中の「ブラウザで見る」系リンク(無ければ最初のリンク)
         ttl = display_title(raw, subj, url) if url else subj   # 件名が「...」で切れていれば、本文の完全なタイトルで補う
+        # 判定・除外理由・保管する件名には、補ったタイトルを使う(補えなければ、受信した件名のまま)
+        r = evaluate_chain(rulesets, Msg(subject=ttl, from_=frm, body=body_fn), icase)
         try:
             if r["result"] == "keep":
                 stats["keep"] += 1
-                log(f"- ✅ {frm} / {subj}" + (f"\n  🔗 {url}" if url else "") + (f"\n  ✎ 帯の文字: {ttl}" if ttl != subj else ""))
+                log(f"- ✅ {frm} / {subj}" + (f"\n  🔗 {url}" if url else "") + (f"\n  ✎ 補った件名(判定・帯に使用): {ttl}" if ttl != subj else ""))
                 if not DRY:
                     if url or (annotate.DARK_MODE != "off" and has_html(raw)):
                         # 青い帯のリンク・暗い背景のCSSを入れて入れ直す(未読などのフラグ・受信日時は引き継ぐ)
@@ -629,7 +630,8 @@ def run_mail(cfg, S):
                     changed = True
             else:
                 stats["reject"] += 1
-                log(f"- 🚫 {frm} / {subj} → {r['folder']} ← {r['reason']} (フィルタ{r['tag']})")
+                log(f"- 🚫 {frm} / {subj} → {r['folder']} ← {r['reason']} (フィルタ{r['tag']})"
+                    + (f"\n  ✎ 補った件名(判定・帯に使用): {ttl}" if ttl != subj else ""))
                 if not DRY:
                     try:
                         new_raw = annotate_raw(raw, r["reason"], ttl, url)
@@ -640,7 +642,7 @@ def run_mail(cfg, S):
                     typ, _ = im.append(mb.q(r["folder"]), r"(\Seen)", None, new_raw)
                     if typ != "OK":
                         raise RuntimeError("APPEND失敗")
-                    record_hits(r, subj)
+                    record_hits(r, ttl)
                     im.uid("STORE", uid, "+FLAGS.SILENT", r"(\Deleted)")
                     changed = True
         except CONN_ERRORS as ex_:
