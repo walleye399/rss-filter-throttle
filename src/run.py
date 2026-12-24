@@ -142,8 +142,39 @@ def write_log():
 STATS_PATH = DATA / "stats" / "keyword_hits.json"        # {"a": {"キーワード": [累計件数, "最後に除外した日"]}}
 SAMPLES_PATH = DATA / "stats" / "keyword_samples.json"   # {"a": {"キーワード": [["日時", "除外された件名"], ...(新しい順)]}}
 DELETIONS_PATH = DATA / "stats" / "keyword_deletions.json"  # {"a": {"キーワード": {"all": "日時", "s": {"件名": "日時"}}}} ← ルール編集UIが書く(削除の依頼)
+HIST_PATH = DATA / "stats" / "feed_history.json"           # {"runs": [実行ごとの要約...], "feeds": {URL: {"title","first","last_new","runs":[取得結果...]}}}
 LIMITS_PATH = DATA / "stats" / "keyword_limits.json"     # {"default": 50, "keys": {"a": {"キーワード": 保管件数}}} ← ルール編集UIが書く
 stats_hits, stats_samples, limits, stats_dirty = {}, {}, {"default": 50, "keys": {}}, False
+feed_hist, hist_dirty = {"runs": [], "feeds": {}}, False
+
+
+def jst_now(fmt="%Y-%m-%d %H:%M"):
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime(fmt)
+
+
+def record_feed(url, title, ok, new, n, secs, err):
+    """フィードごとの取得結果(直近10回)を記録する。new は新着の数、n はフィード内の記事の総数。"""
+    global hist_dirty
+    f = feed_hist["feeds"].setdefault(url, {"title": "", "first": jst_now("%Y-%m-%d"), "last_new": "", "runs": []})
+    if title:
+        f["title"] = title[:80]
+    f["runs"].insert(0, {"t": jst_now(), "ok": ok, "new": new, "n": n, "sec": round(secs, 1), "err": (err or "")[:120]})
+    del f["runs"][10:]
+    if ok and new > 0:
+        f["last_new"] = jst_now("%Y-%m-%d")
+    hist_dirty = True
+
+
+def finish_hist(feeds, fs):
+    """実行ごとの要約を記録し、feeds.txt から外れたフィードの履歴を消す。"""
+    global hist_dirty
+    now_urls = {u for u, _ in feeds}
+    for u in [u for u in feed_hist["feeds"] if u not in now_urls]:
+        del feed_hist["feeds"][u]
+    feed_hist["runs"].insert(0, {"t": jst_now(), "feeds": len(feeds), "ok": fs["ok"], "fail": fs["fail"],
+                                 "new": fs["new"], "skip": max(0, len(feeds) - fs["ok"] - fs["fail"])})
+    del feed_hist["runs"][10:]
+    hist_dirty = True
 
 
 def limit_for(tag, kw):
@@ -179,8 +210,9 @@ def _read(path, default):
 
 def load_stats():
     """記録を読み込み、(1)UIからの削除の依頼、(2)保管件数の設定(減らした場合も)を、保管済みの件名に反映する。"""
-    global stats_hits, stats_samples, limits, stats_dirty
+    global stats_hits, stats_samples, limits, stats_dirty, feed_hist
     stats_hits, stats_samples = _read(STATS_PATH, {}), _read(SAMPLES_PATH, {})
+    feed_hist = _read(HIST_PATH, {"runs": [], "feeds": {}})
     limits = _read(LIMITS_PATH, {"default": 50, "keys": {}})
     dels = _read(DELETIONS_PATH, {})
     for tag in list(stats_samples):
@@ -215,13 +247,27 @@ def _dump(path, data):
     path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
+def _dump_hist(path, data):
+    """1フィード1行で保存(差分が見やすい)。"""
+    path.parent.mkdir(exist_ok=True)
+    feeds = sorted(data["feeds"].items())
+    lines = ['{"runs":' + json.dumps(data["runs"], ensure_ascii=False) + ",", '"feeds":{']
+    lines += [json.dumps(u, ensure_ascii=False) + ":" + json.dumps(f, ensure_ascii=False) + ("," if i < len(feeds) - 1 else "")
+              for i, (u, f) in enumerate(feeds)]
+    path.write_text("\n".join(lines + ["}}"]) + "\n", encoding="utf-8")
+
+
 def save_stats():
-    global stats_dirty
-    if DRY or not stats_dirty:
+    global stats_dirty, hist_dirty
+    if DRY:
         return
-    _dump(STATS_PATH, stats_hits)
-    _dump(SAMPLES_PATH, stats_samples)
-    stats_dirty = False
+    if stats_dirty:
+        _dump(STATS_PATH, stats_hits)
+        _dump(SAMPLES_PATH, stats_samples)
+        stats_dirty = False
+    if hist_dirty:
+        _dump_hist(HIST_PATH, feed_hist)
+        hist_dirty = False
 
 
 def load_state():
@@ -443,6 +489,8 @@ def run_rss(cfg, S, state):
     stats = {"keep": 0, "reject": 0, "skip_old": 0, "err": 0}
     delivered, stop = 0, None
     t_rss = time.monotonic()
+    fs = {"ok": 0, "fail": 0, "new": 0}   # 実行ごとの要約用
+    rec = not DRY and not BASELINE
 
     def process(n, url, d, err, secs, browser):
         nonlocal delivered, stop
@@ -453,6 +501,9 @@ def run_rss(cfg, S, state):
         if err or d is None:
             stats["err"] += 1
             log(f"- ⚠ 取得失敗: {url} ({err})")
+            fs["fail"] += 1
+            if rec:
+                record_feed(url, "", False, 0, 0, secs, err)
             if QUIET:
                 pub(f"- ⚠ 取得失敗: feeds.txt の {n} 番目のフィード" + (" (時間切れ)" if re.search("打ち切り|時間切れ", str(err)) else ""))
             return
@@ -472,6 +523,10 @@ def run_rss(cfg, S, state):
                 stats["skip_old"] += 1
                 continue
             todo.append((ed or now, eid, e, link))
+        fs["ok"] += 1
+        fs["new"] += len(todo)
+        if rec:
+            record_feed(url, d.get("title"), True, len(todo), len(d["entries"]), secs, "")
         if BASELINE:
             if not DRY:
                 seen[url] = list(dict.fromkeys(cur_ids))
@@ -550,6 +605,8 @@ def run_rss(cfg, S, state):
         host_last[host_of(i)] = last_start
         d, err, secs = fetch_killable(url, browser)
         process(i + 1, url, d, err, secs, browser)
+    if rec:
+        finish_hist(feeds, fs)
     if stop:
         pub(f"⏱ {stop}")
     pub(f"\nRSSの処理時間: {time.monotonic() - t_rss:.0f}秒")
