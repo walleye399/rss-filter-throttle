@@ -214,4 +214,23 @@ assert hits["a"]["big1"][0] == 111, hits["a"]["big1"]
 before = json.dumps(hits)
 sent, seen = go("ok")                                                  # 2回目: 新着なし → 件数は増えない
 assert json.dumps(json.loads((tmp / "data/stats/keyword_hits.json").read_text(encoding="utf-8"))) == before
+# J) フィードごとの取得履歴(新着の数・成功/失敗・フィード名)と、実行ごとの要約。dry-run・基準化では記録しない
+HP = tmp / "data/stats/feed_history.json"
+for f_ in (HP, tmp / "data/state/state.json"):
+    f_.unlink() if f_.exists() else None
+run.feed_hist.update(runs=[], feeds={}); run.hist_dirty = False
+(tmp / "data/rules/rules_a.json").write_text(json.dumps(rule), encoding="utf-8")
+(tmp / "data/feeds.txt").write_text(f"{base}/big.xml\n{base}/small.xml\n{base}/nope.xml\n", encoding="utf-8")
+configure(max_deliver_per_run=10000); run.BASELINE = True; go("ok"); run.BASELINE = False
+assert not HP.exists()                                                  # 基準化では記録しない
+go("ok"); go("ok")
+hh = json.loads(HP.read_text(encoding="utf-8"))
+fb, fsm, fno = (hh["feeds"][f"{base}/{n}.xml"] for n in ("big", "small", "nope"))
+assert [r["new"] for r in fb["runs"]] == [0, 0] or [r["new"] for r in fb["runs"]] == [0, 700], fb
+assert fb["title"] == "big" and fb["runs"][0]["n"] == 700 and all(r["ok"] for r in fsm["runs"]), fb
+assert [r["ok"] for r in fno["runs"]] == [False, False] and "404" in fno["runs"][0]["err"], fno           # 取得失敗(404)
+assert hh["runs"][0]["feeds"] == 3 and hh["runs"][0]["ok"] == 2 and hh["runs"][0]["fail"] == 1 and hh["runs"][0]["skip"] == 0, hh["runs"]
+(tmp / "data/feeds.txt").write_text(f"{base}/small.xml\n", encoding="utf-8")
+go("ok")
+assert list(json.loads(HP.read_text(encoding="utf-8"))["feeds"]) == [f"{base}/small.xml"]                # feeds.txt から外れたフィードの履歴は消える
 print("OK: rss state tests passed")
