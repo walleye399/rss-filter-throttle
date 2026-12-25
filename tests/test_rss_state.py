@@ -230,7 +230,13 @@ assert [r["new"] for r in fb["runs"]] == [0, 0] or [r["new"] for r in fb["runs"]
 assert fb["title"] == "big" and fb["runs"][0]["n"] == 700 and all(r["ok"] for r in fsm["runs"]), fb
 assert [r["ok"] for r in fno["runs"]] == [False, False] and "404" in fno["runs"][0]["err"], fno           # 取得失敗(404)
 assert hh["runs"][0]["feeds"] == 3 and hh["runs"][0]["ok"] == 2 and hh["runs"][0]["fail"] == 1 and hh["runs"][0]["skip"] == 0, hh["runs"]
+today = run.jst_now("%Y-%m-%d")
+assert fno["days"][today]["fail"] == 2 and fno["days"][today]["ok"] == 0 and "404" in fno["days"][today]["err"], fno["days"]
+assert fsm["days"][today]["ok"] == 2 and fb["days"][today]["ok"] == 2 and fsm["days"][today]["new"] == 0, fsm["days"]   # 日ごとの集計
+hh["feeds"][f"{base}/small.xml"]["days"]["2000-01-01"] = {"new": 1, "ok": 1, "fail": 0, "err": ""}                    # 8日より前の集計は消える
+HP.write_text(json.dumps(hh), encoding="utf-8")
 (tmp / "data/feeds.txt").write_text(f"{base}/small.xml\n", encoding="utf-8")
 go("ok")
+assert "2000-01-01" not in json.loads(HP.read_text(encoding="utf-8"))["feeds"][f"{base}/small.xml"]["days"]
 assert list(json.loads(HP.read_text(encoding="utf-8"))["feeds"]) == [f"{base}/small.xml"]                # feeds.txt から外れたフィードの履歴は消える
 print("OK: rss state tests passed")
