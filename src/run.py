@@ -153,7 +153,7 @@ def jst_now(fmt="%Y-%m-%d %H:%M"):
 
 
 def record_feed(url, title, ok, new, n, secs, err):
-    """フィードごとの取得結果(直近10回)を記録する。new は新着の数、n はフィード内の記事の総数。"""
+    """フィードごとの取得結果(直近10回と、日ごとの集計7日分)を記録する。new は新着の数、n はフィード内の記事の総数。"""
     global hist_dirty
     f = feed_hist["feeds"].setdefault(url, {"title": "", "first": jst_now("%Y-%m-%d"), "last_new": "", "runs": []})
     if title:
@@ -162,6 +162,18 @@ def record_feed(url, title, ok, new, n, secs, err):
     del f["runs"][10:]
     if ok and new > 0:
         f["last_new"] = jst_now("%Y-%m-%d")
+    # 日ごとの集計(直近7日分): その日の新着の合計と、取得の成功・失敗の回数
+    days = f.setdefault("days", {})
+    d = days.setdefault(jst_now("%Y-%m-%d"), {"new": 0, "ok": 0, "fail": 0, "err": ""})
+    if ok:
+        d["ok"] += 1
+        d["new"] += new
+    else:
+        d["fail"] += 1
+        d["err"] = (err or "")[:60]
+    cutoff = (dt.datetime.now(dt.timezone(dt.timedelta(hours=9))) - dt.timedelta(days=6)).strftime("%Y-%m-%d")
+    for k in [k for k in days if k < cutoff]:   # 7日より前の集計は消す
+        del days[k]
     hist_dirty = True
 
 
